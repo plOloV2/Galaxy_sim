@@ -8,9 +8,17 @@
 #include "version.h"
 #include "star_data.h"
 
-bool run_test_mode(int size_count, char* size_args[], uint64_t seed);
+bool run_test_mode(
+    int size_count,
+    char* size_args[],
+    int algo_count,
+    char* algo_args[],
+    uint64_t seed,
+    const char* output_prefix
+);
+void print_available_algorithms(FILE* stream);
 
-StarData Galaxy; 
+StarData Galaxy;
 
 static bool parse_seed(const char* arg, uint64_t* out_seed){
 
@@ -36,8 +44,21 @@ int main(int argc, char* argv[]){
     #endif
 
     bool test_mode = false;
+    bool list_algos = false;
     uint64_t seed = 0;
+    const char* output_prefix = nullptr;
     int size_count = 0;
+    int algo_count = 0;
+
+    char** size_args = malloc((size_t)argc * sizeof(char*));
+    char** algo_args = malloc((size_t)argc * sizeof(char*));
+    if(size_args == nullptr || algo_args == nullptr)
+    {
+        fprintf(stderr, "ERROR: Memory allocation failed.\n");
+        free(size_args);
+        free(algo_args);
+        return 1;
+    }
 
     for(int i = 1; i < argc; i++){
 
@@ -45,52 +66,117 @@ int main(int argc, char* argv[]){
         {
             test_mode = true;
         }
+        else if(strcmp(argv[i], "-l") == 0 || strcmp(argv[i], "--list-algos") == 0)
+        {
+            list_algos = true;
+        }
         else if(strcmp(argv[i], "-s") == 0 || strcmp(argv[i], "--seed") == 0)
         {
             if(i + 1 >= argc)
             {
                 fprintf(stderr, "ERROR: Missing seed value after '%s'.\n", argv[i]);
+                free(size_args);
+                free(algo_args);
                 return 1;
             }
 
             if(!parse_seed(argv[++i], &seed))
             {
                 fprintf(stderr, "ERROR: Invalid seed value '%s' (must be an integer > 0).\n", argv[i]);
+                free(size_args);
+                free(algo_args);
                 return 1;
             }
+        }
+        else if(strcmp(argv[i], "-a") == 0 || strcmp(argv[i], "--algo") == 0)
+        {
+            if(i + 1 >= argc)
+            {
+                fprintf(stderr, "ERROR: Missing algorithm list after '%s'.\n", argv[i]);
+                free(size_args);
+                free(algo_args);
+                return 1;
+            }
+
+            algo_args[algo_count++] = argv[++i];
+        }
+        else if(strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0)
+        {
+            if(i + 1 >= argc || argv[i + 1][0] == '\0')
+            {
+                fprintf(stderr, "ERROR: Missing output prefix after '%s'.\n", argv[i]);
+                free(size_args);
+                free(algo_args);
+                return 1;
+            }
+
+            output_prefix = argv[++i];
         }
         else if(argv[i][0] == '-')
         {
             fprintf(stderr, "ERROR: Unknown option '%s'.\n", argv[i]);
+            free(size_args);
+            free(algo_args);
             return 1;
         }
         else
         {
-            argv[1 + size_count] = argv[i];
-            size_count++;
+            size_args[size_count++] = argv[i];
         }
 
+    }
+
+    if(list_algos)
+    {
+        print_available_algorithms(stdout);
+        free(size_args);
+        free(algo_args);
+        return 0;
     }
 
     if(test_mode)
     {
+        bool ok = run_test_mode(size_count, size_args, algo_count, algo_args, seed, output_prefix);
+        free(size_args);
+        free(algo_args);
 
-        if(!run_test_mode(size_count, &argv[1], seed))
+        if(!ok)
         {
-
             fprintf(stderr, "ERROR: Test mode execution failed.\n");
             return 1;
-
         }
 
         return 0;
-
     }
-    else if(size_count > 0)
+    else
     {
-        fprintf(stderr, "ERROR: Unexpected argument '%s' without -t/--test.\n", argv[1]);
-        return 1;
+        if(algo_count > 0)
+        {
+            fprintf(stderr, "ERROR: Option -a/--algo requires -t/--test.\n");
+            free(size_args);
+            free(algo_args);
+            return 1;
+        }
+
+        if(output_prefix != nullptr)
+        {
+            fprintf(stderr, "ERROR: Option -o/--output requires -t/--test.\n");
+            free(size_args);
+            free(algo_args);
+            return 1;
+        }
+
+        if(size_count > 0)
+        {
+            fprintf(stderr, "ERROR: Unexpected argument '%s' without -t/--test.\n", size_args[0]);
+            free(size_args);
+            free(algo_args);
+            return 1;
+        }
     }
+
+    free(size_args);
+    free(algo_args);
 
     printf("How big should the Galaxy be?\n");
 
@@ -122,7 +208,7 @@ int main(int argc, char* argv[]){
     printf("5. Multi thread (naive)\n");
     printf("6. Multi thread SIMD\n");
     printf("7. GPU CUDA\n");
-    
+
     #ifdef OPENMP_GPU
         printf("8. GPU OpenMP (%s)\n", OPEN_MP_VENDOR);
     #endif
@@ -184,7 +270,7 @@ int main(int argc, char* argv[]){
             return 1;
 
     }
- 
+
 
     bool stop = false;
     double time;
