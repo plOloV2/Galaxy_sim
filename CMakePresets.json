@@ -7,7 +7,7 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
-        "OMP_GPU_BACKEND": "NONE",
+        "GPU_BACKENDS": "NONE",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
     },
@@ -28,12 +28,6 @@
       "hidden": true,
       "inherits": ["base-config"],
       "toolchainFile": "${sourceDir}/cmake/toolchain-icx.cmake"
-    },
-    {
-      "name": "SYCL",
-      "hidden": true,
-      "inherits": ["base-config"],
-      "toolchainFile": "${sourceDir}/cmake/toolchain-sycl.cmake"
     },
     {
       "name": "type-debug",
@@ -69,49 +63,63 @@
       "name": "Release_ICX",
       "inherits": ["ICX", "type-release"],
       "cacheVariables": {
-        "OMP_GPU_BACKEND": "INTEL"
+        "GPU_BACKENDS": "OPENMP"
       }
     },
     {
       "name": "Debug_ICX",
       "inherits": ["ICX", "type-debug"],
       "cacheVariables": {
-        "OMP_GPU_BACKEND": "INTEL"
+        "GPU_BACKENDS": "OPENMP"
       }
-    }
+    },
     {
       "name": "Release_SYCL",
-      "inherits": ["SYCL", "type-release"]
+      "inherits": ["ICX", "type-release"],
+      "cacheVariables": {
+        "GPU_BACKENDS": "SYCL"
+      }
     },
     {
       "name": "Debug_SYCL",
-      "inherits": ["SYCL", "type-debug"]
+      "inherits": ["ICX", "type-debug"],
+      "cacheVariables": {
+        "GPU_BACKENDS": "SYCL"
+      }
+    },
+    {
+      "name": "Release_CUDA",
+      "inherits": ["GCC", "type-release"],
+      "cacheVariables": {
+        "GPU_BACKENDS": "CUDA"
+      }
+    },
+    {
+      "name": "Debug_CUDA",
+      "inherits": ["GCC", "type-debug"],
+      "cacheVariables": {
+        "GPU_BACKENDS": "CUDA"
+      }
+    },
+    {
+      "name": "Release_Intel_AllGPU",
+      "inherits": ["ICX", "type-release"],
+      "cacheVariables": {
+        "GPU_BACKENDS": "OPENMP;SYCL"
+      }
     }
   ],
   "buildPresets": [
-    {
-      "name": "Release GCC",
-      "configurePreset": "Release_GCC"
-    },
-    {
-      "name": "Debug GCC",
-      "configurePreset": "Debug_GCC"
-    },
-    {
-      "name": "Release LLVM",
-      "configurePreset": "Release_LLVM"
-    },
-    {
-      "name": "Debug LLVM",
-      "configurePreset": "Debug_LLVM"
-    },
-    {
-      "name": "Release ICX",
-      "configurePreset": "Release_ICX"
-    },
-    {
-      "name": "Release SYCL",
-      "configurePreset": "Release_SYCL"
-    }
+    { "name": "Release GCC",          "configurePreset": "Release_GCC" },
+    { "name": "Debug GCC",            "configurePreset": "Debug_GCC" },
+    { "name": "Release LLVM",         "configurePreset": "Release_LLVM" },
+    { "name": "Debug LLVM",           "configurePreset": "Debug_LLVM" },
+    { "name": "Release ICX",          "configurePreset": "Release_ICX" },
+    { "name": "Debug ICX",            "configurePreset": "Debug_ICX" },
+    { "name": "Release CUDA",         "configurePreset": "Release_CUDA" },
+    { "name": "Debug CUDA",           "configurePreset": "Debug_CUDA" },
+    { "name": "Release SYCL",         "configurePreset": "Release_SYCL" },
+    { "name": "Debug SYCL",           "configurePreset": "Debug_SYCL" },
+    { "name": "Release Intel AllGPU", "configurePreset": "Release_Intel_AllGPU" }
   ]
 }

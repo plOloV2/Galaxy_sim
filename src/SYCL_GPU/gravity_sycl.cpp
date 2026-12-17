@@ -12,8 +12,8 @@
 using _Float32 = float;
 #endif
 
+#include "backend.h"
 extern "C" {
-#include "gpu_sycl.h"
 #include "const.h"
 }
 
@@ -44,6 +44,7 @@ int select_intel_igpu(const sycl::device& dev) {
 struct SyclNBodyContext {
     sycl::queue q;
     size_t capacity = 0;
+    size_t active_n = 0;
 
     float* pos_x = nullptr;
     float* pos_y = nullptr;
@@ -75,6 +76,7 @@ struct SyclNBodyContext {
         free_ptr(v_z);
         free_ptr(mass);
         capacity = 0;
+        active_n = 0;
     }
 
     void ensure_capacity(size_t n) {
@@ -219,8 +221,8 @@ SyclNBodyContext& get_context() {
 
 extern "C" {
 
-void gpu_sycl_steps(StarData* Galaxy, uint32_t steps) {
-    if (Galaxy == nullptr || Galaxy->N_stars < 2 || steps == 0) {
+void gpu_sycl_prepare(const StarData* Galaxy) {
+    if (Galaxy == nullptr || Galaxy->N_stars < 2) {
         return;
     }
 
@@ -229,16 +231,25 @@ void gpu_sycl_steps(StarData* Galaxy, uint32_t steps) {
 
     ctx.ensure_capacity(n);
     ctx.upload(Galaxy, n);
-
-    for (uint32_t s = 0; s < steps; ++s) {
-        ctx.enqueue_step(n);
-    }
-
-    ctx.download(Galaxy, n);
+    ctx.q.wait();
+    ctx.active_n = n;
 }
 
-void gpu_sycl(StarData* Galaxy) {
-    gpu_sycl_steps(Galaxy, 1);
+void gpu_sycl_step(StarData* /*Galaxy*/) {
+    if (g_ctx == nullptr || g_ctx->active_n < 2) {
+        return;
+    }
+
+    g_ctx->enqueue_step(g_ctx->active_n);
+    g_ctx->q.wait();
+}
+
+void gpu_sycl_sync_to_host(StarData* Galaxy) {
+    if (g_ctx == nullptr || Galaxy == nullptr || g_ctx->active_n < 2) {
+        return;
+    }
+
+    g_ctx->download(Galaxy, g_ctx->active_n);
 }
 
 void gpu_sycl_cleanup(void) {

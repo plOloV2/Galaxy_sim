@@ -106,62 +106,88 @@ __global__ void update_body_pos(uint32_t N, float* x, float* y, float* z,
     }
 }   
 
-static float g_kernel_ms = 0.f;
+namespace {
 
-extern "C" void run(StarData* g)
-{
-    const uint32_t N = g->N_stars;
-    const size_t bytes = (size_t)N * sizeof(float);
+struct CudaNBodyContext {
+    float* d[7] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    size_t capacity = 0;
+    uint32_t active_n = 0;
 
-    //RAM (host)
-    float* h[7] = { 
-        g->pos_x, g->pos_y, g->pos_z, 
-        g->v_x, g->v_y, g->v_z, g->mass };
-    
-    //DEVICE (GPU)
-    // x y z vx vy vz m
-    float* d[7];                   
-    
-    //Allocate memory on GPU and copy data from RAM to GPU
-    for (int k = 0; k < 7; k++) {
-        CK(cudaMalloc(&d[k], bytes));
-        CK(cudaMemcpy(d[k], h[k], bytes, cudaMemcpyHostToDevice));
+    void release() {
+        for (int k = 0; k < 7; ++k) {
+            if (d[k] != nullptr) {
+                CK(cudaFree(d[k]));
+                d[k] = nullptr;
+            }
+        }
+        capacity = 0;
+        active_n = 0;
     }
 
-    //GPU clock
-    cudaEvent_t e0, e1;
-    CK(cudaEventCreate(&e0));
-    CK(cudaEventCreate(&e1));
+    void ensure_capacity(size_t n) {
+        if (n <= capacity) return;
+        release();
+        const size_t bytes = n * sizeof(float);
+        for (int k = 0; k < 7; ++k) {
+            CK(cudaMalloc(&d[k], bytes));
+        }
+        capacity = n;
+    }
+};
 
-    //How many threads in block
-    const dim3 block(BLOCK);
+CudaNBodyContext g_cuda_ctx;
 
-    //How many blocks are needed
-    const dim3 grid((N + BLOCK - 1) / BLOCK);
-
-    //Calculate all forces for N bodies
-    //and after that update positons 
-    CK(cudaEventRecord(e0));
-    tiled_force_calc<<<grid, block>>>(N, d[0], d[1], d[2], d[6], d[3], d[4], d[5]);
-    update_body_pos<<<grid, block>>>(N, d[0], d[1], d[2], d[3], d[4], d[5]);
-    CK(cudaEventRecord(e1));
-    
-    //Report any errors, wait till GPU finishes and save time
-    CK(cudaGetLastError());
-    CK(cudaEventSynchronize(e1));
-    CK(cudaEventElapsedTime(&g_kernel_ms, e0, e1));
-
-    //Copying position and forces to StarData without mass
-    for (int k = 0; k < 6; k++)
-        CK(cudaMemcpy(h[k], d[k], bytes, cudaMemcpyDeviceToHost));
-
-    //Cleanup
-    for (int k = 0; k < 7; k++) cudaFree(d[k]);
-    cudaEventDestroy(e0);
-    cudaEventDestroy(e1);
-}
+} // namespace
 
 extern "C" {
-    void gpu_cuda(StarData* g) { run(g); }
-    double gpu_cuda_last_kernel_ms(void) { return (double)g_kernel_ms; }
-} 
+
+void gpu_cuda_prepare(const StarData* g) {
+    if (g == nullptr || g->N_stars < 2) return;
+
+    const uint32_t N = g->N_stars;
+    const size_t bytes = (size_t)N * sizeof(float);
+    const float* h[7] = {
+        g->pos_x, g->pos_y, g->pos_z,
+        g->v_x,   g->v_y,   g->v_z,   g->mass
+    };
+
+    g_cuda_ctx.ensure_capacity(N);
+    for (int k = 0; k < 7; ++k) {
+        CK(cudaMemcpy(g_cuda_ctx.d[k], h[k], bytes, cudaMemcpyHostToDevice));
+    }
+    g_cuda_ctx.active_n = N;
+}
+
+void gpu_cuda_step(StarData* /*g*/) {
+    const uint32_t N = g_cuda_ctx.active_n;
+    if (N < 2) return;
+
+    const dim3 block(BLOCK);
+    const dim3 grid((N + BLOCK - 1) / BLOCK);
+
+    float** d = g_cuda_ctx.d;
+    tiled_force_calc<<<grid, block>>>(N, d[0], d[1], d[2], d[6], d[3], d[4], d[5]);
+    update_body_pos<<<grid, block>>>(N, d[0], d[1], d[2], d[3], d[4], d[5]);
+    CK(cudaGetLastError());
+    CK(cudaDeviceSynchronize());
+}
+
+void gpu_cuda_sync_to_host(StarData* g) {
+    if (g == nullptr || g_cuda_ctx.active_n < 2) return;
+
+    const size_t bytes = (size_t)g_cuda_ctx.active_n * sizeof(float);
+    float* h[6] = {
+        g->pos_x, g->pos_y, g->pos_z,
+        g->v_x,   g->v_y,   g->v_z
+    };
+
+    for (int k = 0; k < 6; ++k) {
+        CK(cudaMemcpy(h[k], g_cuda_ctx.d[k], bytes, cudaMemcpyDeviceToHost));
+    }
+}
+
+void gpu_cuda_cleanup(void) {
+    g_cuda_ctx.release();
+}
+
+}
