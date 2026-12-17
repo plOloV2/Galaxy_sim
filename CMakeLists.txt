@@ -16,6 +16,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS   ON)
 # Common C flags
 set(COMMON_FLAGS -Wall -Wextra -Werror -pipe -march=native)
 
+if(SYCL_GPU_SRCS)
+    enable_language(CXX)
+    set(CMAKE_CXX_STANDARD          20)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+endif()
+
 
 # Sources (OMP_GPU_SRCS is automatically populated only by toolchain-icx.cmake)
 set(sources_SRCS
@@ -24,10 +30,13 @@ set(sources_SRCS
     src/basic_CPU/gravity_vector.c
     src/basic_CPU/multi_core_b.c
     src/basic_CPU/single_core_b.c
+    src/naive_CPU/multi_core_n.c
+    src/naive_CPU/single_core_n.c
     src/SIMD_CPU/multi_core_s.c
     src/SIMD_CPU/single_core_s.c
     src/test_run.c
     ${OMP_GPU_SRCS}
+    ${SYCL_GPU_SRCS}
 )
 
 option(ENABLE_CUDA "Build CUDA backend" OFF)
@@ -62,18 +71,25 @@ endif()
 
 
 # Compilation flags, definitions, and link flags (OMP_* expand only when set by toolchain)
-target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE ${OMP_GPU_DEFINITIONS}
-    $<$<BOOL:${ENABLE_CUDA}>:CUDA_GPU>)
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE 
+    ${OMP_GPU_DEFINITIONS}
+    ${SYCL_GPU_DEFINITIONS}
+    $<$<BOOL:${ENABLE_CUDA}>:CUDA_GPU>
+)
 
 target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE
     $<$<COMPILE_LANGUAGE:C>:${COMMON_FLAGS}>
     $<$<COMPILE_LANGUAGE:C>:${OMP_OFFLOAD_COMPILE_FLAGS}>
+    $<$<COMPILE_LANGUAGE:CXX>:${SYCL_COMPILE_FLAGS}>
     $<$<AND:$<COMPILE_LANGUAGE:C>,$<CONFIG:Debug>>:-O2 -ggdb3>
     $<$<AND:$<COMPILE_LANGUAGE:C>,$<CONFIG:Release>>:-O3 -DNDEBUG -fomit-frame-pointer>
     $<$<AND:$<COMPILE_LANGUAGE:CUDA>,$<CONFIG:Release>>:-O3>
 )
 
-target_link_options(${CMAKE_PROJECT_NAME} PRIVATE ${OMP_OFFLOAD_LINK_FLAGS})
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE 
+    ${OMP_OFFLOAD_LINK_FLAGS}
+    ${SYCL_LINK_FLAGS}
+)
 
 
 # Fetch PRNG lib

@@ -1,7 +1,6 @@
 #include "star_data.h"
 #include "const.h"
 #include <math.h>
-#include <omp.h>
 
 
 void single_core_simd(StarData* Galaxy){

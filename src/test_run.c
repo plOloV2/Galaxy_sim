@@ -13,8 +13,8 @@
 #define EPSILON_REL  (_Float32)(1e-4f)
 #define EPSILON_ABS  (_Float32)(1e-5f)
 
-#define PASSES_CSV_FILE  "benchmark_passes.csv"
-#define SUMMARY_CSV_FILE "benchmark_summary.csv"
+#define DEFAULT_OUTPUT_PREFIX "benchmark"
+#define MAX_FILENAME_LEN      512
 
 
 typedef struct {
@@ -25,8 +25,10 @@ typedef struct {
 
 static const AlgorithmEntry ALGORITHMS[] = {
     {"basic_cpu",         &single_core_basic},
+    {"single_core_naive", &single_core_naive},
     {"single_core_simd",  &single_core_simd},
     {"multi_core_basic",  &multi_core_basic},
+    {"multi_core_naive",  &multi_core_naive},
     {"multi_core_simd",   &multi_core_simd},
 #ifdef OPENMP_GPU
     {"gpu_openmp",        &gpu_openmp},
@@ -38,6 +40,88 @@ static const AlgorithmEntry ALGORITHMS[] = {
 
 
 #define NUM_ALGORITHMS (sizeof(ALGORITHMS) / sizeof(ALGORITHMS[0]))
+
+
+void print_available_algorithms(FILE* stream){
+
+    fprintf(stream, "Available algorithms:\n");
+    for(size_t i = 0; i < NUM_ALGORITHMS; i++){
+        fprintf(stream, "  - %s\n", ALGORITHMS[i].name);
+    }
+
+}
+
+
+/** Parses comma-separated algorithm names into a boolean selection mask. */
+[[nodiscard]] static bool parse_algorithms(
+    int algo_count,
+    char* algo_args[],
+    bool selected[static NUM_ALGORITHMS]
+){
+
+    if(algo_count == 0)
+    {
+        for(size_t a = 0; a < NUM_ALGORITHMS; a++){
+            selected[a] = true;
+        }
+        return true;
+    }
+
+    for(size_t a = 0; a < NUM_ALGORITHMS; a++){
+        selected[a] = false;
+    }
+
+    for(int i = 0; i < algo_count; i++){
+
+        const char* p = algo_args[i];
+        if(p == nullptr || *p == '\0')
+        {
+            fprintf(stderr, "ERROR: Empty algorithm argument.\n");
+            print_available_algorithms(stderr);
+            return false;
+        }
+
+        while(true){
+
+            const char* comma = strchr(p, ',');
+            size_t len = (comma != nullptr) ? (size_t)(comma - p) : strlen(p);
+
+            if(len == 0)
+            {
+                fprintf(stderr, "ERROR: Empty algorithm name in '%s'.\n", algo_args[i]);
+                print_available_algorithms(stderr);
+                return false;
+            }
+
+            bool matched = false;
+            for(size_t a = 0; a < NUM_ALGORITHMS; a++){
+                if(strlen(ALGORITHMS[a].name) == len && strncmp(ALGORITHMS[a].name, p, len) == 0)
+                {
+                    selected[a] = true;
+                    matched = true;
+                    break;
+                }
+            }
+
+            if(!matched)
+            {
+                fprintf(stderr, "ERROR: Unknown algorithm '%.*s'.\n", (int)len, p);
+                print_available_algorithms(stderr);
+                return false;
+            }
+
+            if(comma == nullptr)
+                break;
+
+            p = comma + 1;
+
+        }
+
+    }
+
+    return true;
+
+}
 
 
 /** Frees all tables inside a StarData structure. */
@@ -95,7 +179,7 @@ static void copy_StarData(StarData* dst, const StarData* src){
 [[nodiscard]] static bool verify_StarData(const StarData* ref, const StarData* candidate) {
     if(ref->N_stars != candidate->N_stars)
         return false;
-    
+
 
     const _Float32* ref_table[NUM_TABLES] = {
         ref->pos_x, ref->pos_y, ref->pos_z,
@@ -117,7 +201,7 @@ static void copy_StarData(StarData* dst, const StarData* src){
 
             if(isnan(a) || isnan(b) || isinf(a) || isinf(b))
                 return false;
-            
+
 
             _Float32 diff   = (_Float32)fabsf(a - b);
             _Float32 max_ab = (_Float32)fmaxf(fabsf(a), fabsf(b));
@@ -125,7 +209,7 @@ static void copy_StarData(StarData* dst, const StarData* src){
 
             if(diff > limit)
                 return false;
-            
+
         }
 
     }
@@ -163,7 +247,14 @@ static void copy_StarData(StarData* dst, const StarData* src){
 }
 
 
-bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
+bool run_test_mode(
+    int size_count,
+    char* size_args[],
+    int algo_count,
+    char* algo_args[],
+    uint64_t seed,
+    const char* output_prefix
+){
 
     if(size_count < 1)
     {
@@ -171,6 +262,29 @@ bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
         fprintf(stderr, "ERROR: No Galaxy sizes provided for test mode (-t/--test).\n");
         return false;
 
+    }
+
+    bool selected[NUM_ALGORITHMS];
+    if(!parse_algorithms(algo_count, algo_args, selected))
+    {
+        return false;
+    }
+
+    const char* prefix = (output_prefix != nullptr && output_prefix[0] != '\0')
+        ? output_prefix
+        : DEFAULT_OUTPUT_PREFIX;
+
+    char passes_file[MAX_FILENAME_LEN];
+    char summary_file[MAX_FILENAME_LEN];
+
+    int passes_len = snprintf(passes_file, sizeof(passes_file), "%s_passes.csv", prefix);
+    int summary_len = snprintf(summary_file, sizeof(summary_file), "%s_summary.csv", prefix);
+
+    if(passes_len < 0 || (size_t)passes_len >= sizeof(passes_file) ||
+       summary_len < 0 || (size_t)summary_len >= sizeof(summary_file))
+    {
+        fprintf(stderr, "ERROR: Output file path is too long.\n");
+        return false;
     }
 
     uint32_t* sizes = malloc((size_t)size_count * sizeof(uint32_t));
@@ -217,6 +331,18 @@ bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
         }
 
         check_results = (check_choice == 1);
+
+        bool needs_ref = false;
+        if(check_results)
+        {
+            for(size_t a = 1; a < NUM_ALGORITHMS; a++){
+                if(selected[a])
+                {
+                    needs_ref = true;
+                    break;
+                }
+            }
+        }
     #endif
 
     // Generate initial StarData for all given Galaxy sizes upfront
@@ -260,12 +386,12 @@ bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
 
     }
 
-    FILE* passes_fp = fopen(PASSES_CSV_FILE, "w");
+    FILE* passes_fp = fopen(passes_file, "w");
     if(passes_fp == nullptr)
     {
 
         #ifndef NDEBUG
-            fprintf(stderr, "ERROR: Could not open %s for writing.\n", PASSES_CSV_FILE);
+            fprintf(stderr, "ERROR: Could not open %s for writing.\n", passes_file);
         #endif
 
         for(int i = 0; i < size_count; i++){
@@ -280,12 +406,12 @@ bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
 
     }
 
-    FILE* summary_fp = fopen(SUMMARY_CSV_FILE, "w");
+    FILE* summary_fp = fopen(summary_file, "w");
     if(summary_fp == nullptr)
     {
 
         #ifndef NDEBUG
-            fprintf(stderr, "ERROR: Could not open %s for writing.\n", SUMMARY_CSV_FILE);
+            fprintf(stderr, "ERROR: Could not open %s for writing.\n", summary_file);
         #endif
         fclose(passes_fp);
 
@@ -298,7 +424,7 @@ bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
         free(datasets);
         free(sizes);
         return false;
-        
+
     }
 
     double* run_times = malloc(num_runs * sizeof(double));
@@ -314,7 +440,7 @@ bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
         for(int i = 0; i < size_count; i++){
 
             free_StarData(&datasets[i]);
-            
+
         }
 
         free(datasets);
@@ -355,7 +481,7 @@ bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
 
         #ifndef NDEBUG
         StarData ref_data = {.N_stars = current_size};
-        if(check_results)
+        if(needs_ref)
         {
 
             if(!alloc_StarData(&ref_data))
@@ -381,13 +507,15 @@ bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
 
         for(size_t a = 0; a < NUM_ALGORITHMS; a++){
 
+            if(!selected[a])
+                continue;
+
             // Reset working data to the initial dataset for this galaxy size
             copy_StarData(&work_data, &datasets[s]);
 
             #ifndef NDEBUG
-            if(check_results && a > 0)
+            if(needs_ref && a > 0)
                 copy_StarData(&ref_data, &datasets[s]);
-            
             #endif
 
             double sum_time = 0.0;
@@ -463,9 +591,8 @@ bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
         }
 
         #ifndef NDEBUG
-        if (check_results)
+        if(needs_ref)
             free_StarData(&ref_data);
-        
         #endif
 
         free_StarData(&work_data);
@@ -478,11 +605,11 @@ bool run_test_mode(int size_count, char* size_args[], uint64_t seed){
 
     for(int i = 0; i < size_count; i++)
         free_StarData(&datasets[i]);
-    
+
     free(datasets);
     free(sizes);
 
-    printf("\n\nBenchmark finished. Results written to '%s' and '%s'.\n", PASSES_CSV_FILE, SUMMARY_CSV_FILE);
+    printf("\n\nBenchmark finished. Results written to '%s' and '%s'.\n", passes_file, summary_file);
 
     return true;
 

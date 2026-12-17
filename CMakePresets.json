@@ -30,6 +30,12 @@
       "toolchainFile": "${sourceDir}/cmake/toolchain-icx.cmake"
     },
     {
+      "name": "SYCL",
+      "hidden": true,
+      "inherits": ["base-config"],
+      "toolchainFile": "${sourceDir}/cmake/toolchain-sycl.cmake"
+    },
+    {
       "name": "type-debug",
       "hidden": true,
       "cacheVariables": {
@@ -73,6 +79,14 @@
         "OMP_GPU_BACKEND": "INTEL"
       }
     }
+    {
+      "name": "Release_SYCL",
+      "inherits": ["SYCL", "type-release"]
+    },
+    {
+      "name": "Debug_SYCL",
+      "inherits": ["SYCL", "type-debug"]
+    }
   ],
   "buildPresets": [
     {
@@ -94,6 +108,10 @@
     {
       "name": "Release ICX",
       "configurePreset": "Release_ICX"
+    },
+    {
+      "name": "Release SYCL",
+      "configurePreset": "Release_SYCL"
     }
   ]
 }
