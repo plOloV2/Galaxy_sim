@@ -16,6 +16,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS   ON)
 # Common C flags
 set(COMMON_FLAGS -Wall -Wextra -Werror -pipe -march=native)
 
+if(SYCL_GPU_SRCS)
+    enable_language(CXX)
+    set(CMAKE_CXX_STANDARD          20)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+endif()
+
 
 # Sources (OMP_GPU_SRCS is automatically populated only by toolchain-icx.cmake)
 set(sources_SRCS
@@ -30,6 +36,7 @@ set(sources_SRCS
     src/SIMD_CPU/single_core_s.c
     src/test_run.c
     ${OMP_GPU_SRCS}
+    ${SYCL_GPU_SRCS}
 )
 
 
@@ -55,16 +62,23 @@ endif()
 
 
 # Compilation flags, definitions, and link flags (OMP_* expand only when set by toolchain)
-target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE ${OMP_GPU_DEFINITIONS})
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE 
+    ${OMP_GPU_DEFINITIONS}
+    ${SYCL_GPU_DEFINITIONS}
+)
 
 target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE 
     ${COMMON_FLAGS}
     ${OMP_OFFLOAD_COMPILE_FLAGS}
+    $<$<COMPILE_LANGUAGE:CXX>:${SYCL_COMPILE_FLAGS}>
     $<$<CONFIG:Debug>:-O2 -ggdb3> 
     $<$<CONFIG:Release>:-O3 -DNDEBUG -fomit-frame-pointer>
 )
 
-target_link_options(${CMAKE_PROJECT_NAME} PRIVATE ${OMP_OFFLOAD_LINK_FLAGS})
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE 
+    ${OMP_OFFLOAD_LINK_FLAGS}
+    ${SYCL_LINK_FLAGS}
+)
 
 
 # Fetch PRNG lib
